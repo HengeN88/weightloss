@@ -70,6 +70,22 @@ ul.rein{list-style:none;padding:0;margin:10px 0 0}
   background:transparent;color:#FFF;font-size:14px;line-height:1;padding:0}
 .kryss[aria-pressed="true"]{background:var(--signal);border-color:var(--signal)}
 svg{display:block;width:100%}
+.kartrute{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.kartcelle{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;
+  min-height:104px;padding:7px 4px;border:1px solid var(--hair);background:#FFF;color:var(--ink);
+  text-align:center;border-radius:0;min-width:0}
+.kartcelle b{font-size:13px;line-height:1.3;font-weight:600;overflow-wrap:break-word;max-width:100%}
+.kartcelle.midt{background:#1F3A4D;color:#FFF}
+.kartcelle.vane{gap:3px}
+.kartcelle.vane b{font-weight:400}
+.kartcelle.vane[aria-pressed="true"]{outline:2px solid var(--ink);outline-offset:-2px}
+.kartcelle small{font-size:12px;height:15px;line-height:15px}
+.prikker{display:grid;grid-template-columns:repeat(3,9px);gap:4px;place-items:center}
+.prikker i{width:9px;height:9px;border:1px solid var(--ink);border-radius:50%;background:#FFF}
+.prikker i.g{background:var(--ink)}
+.prikker i.p{width:3px;height:3px;border:none;background:var(--ink);opacity:.55}
+.prikker i.m{visibility:hidden}
+.kartlenke{flex:1;background:none;border:none;padding:4px 0;text-align:left;color:var(--ink);min-width:0}
 </style>
 </head>
 <body>
@@ -98,7 +114,8 @@ const iSykkel = () => S.innst.sykkelfaktor;
 const TOM = {
   vekt:{}, maltider:{}, favoritter:{}, okter:{}, vaner:{},
   skritt:{}, sovn:{}, mal:{}, maler:{}, egneMat:[],
-  innst: Object.assign({}, STANDARD_INNST), program: null, programVersjon: 2, sisteBackup: null
+  innst: Object.assign({}, STANDARD_INNST), program: null, programVersjon: 2, sisteBackup: null,
+  kart: null
 };
 
 let S = JSON.parse(JSON.stringify(TOM));
@@ -115,6 +132,7 @@ function last(){
     for(const g of GAMLE_NOKLER) if(!r) r = localStorage.getItem(g);   // arv fra tidligere navn
     if(r) S = Object.assign(JSON.parse(JSON.stringify(TOM)), migrer(JSON.parse(r)));
   } catch(e){ /* starter tomt */ }
+  S.kart = fiksKart(S.kart);
 }
 function migrer(d){
   if(Array.isArray(d.favoritter)) d.favoritter = {};
@@ -463,6 +481,7 @@ function importer(fil){
       for(const felt of ["vekt","maltider","skritt","sovn","mal","okter","vaner","maler","favoritter"]){
         S[felt] = Object.assign({}, inn[felt]||{}, S[felt]||{});
       }
+      flettKart(inn.kart);
       if(inn.maalKcal) S.maalKcal = inn.maalKcal;
       lagre(); tegn();
       varsle("Importert. Eksisterende dager ble beholdt.");
@@ -620,6 +639,8 @@ function vFokus(){
     <p class="hjelp" style="margin-top:6px">${esc(tekst)}</p>
     <button class="knapp stor" style="margin-top:12px" data-act="gaTil" data-fane="${mal}">${knapp}</button>
   </section>`;
+
+  if(sondagIgjen()) h += sondagKort();
 
   /* Status i dag */
   h += `<section class="kort">
@@ -1182,6 +1203,244 @@ function vVaner(){
 }
 
 
+/* ═══ Kart 2027 ═══════════════════════════════════════════ */
+
+/* Vane: [id, tekst, rytme, detalj, valg]
+   Rytme: d daglig · u ukentlig · m månedlig · k kvartal · e én gang · p holdning (krysses ikke av)
+   Valg:  n = antall ganger i perioden · arb = bare arbeidsdager · son = søndagssjekken
+          auto = hentes fra det som alt logges · r = egen tekst for rytmen
+   Id-ene brukes i lagringen. Endre gjerne tekst, men aldri id. */
+const KARTMAAL = "Sprek, sterk og full av energi for familien";
+const KART = [
+  {id:"tr", n:"Trening", f:"#F6C9B8", v:[
+    ["tr1","Hold hjemme-øktene","u","Styrkeøktene hjemme. Telles når du logger dem under Trening.",{n:2,auto:"hjemme"}],
+    ["tr2","Aldri miss onsdags-gruppa","u","Gymsalen på onsdag. Telles når du logger økta.",{auto:"gym"}],
+    ["tr3","Litt lenger hver uke","u","Én rep til, litt mer vekt eller litt lengre tid."],
+    ["tr4","Styrke, ikke bare kondis","p","Sykkelen er fin, men styrken skal alltid være med."],
+    ["tr5","Tøy litt hver kveld","d","Noen få minutter holder."],
+    ["tr6","Planlegg ukas økter","u","Del av søndagssjekken.",{son:1}],
+    ["tr7","Pakk bagen kvelden før","u","Klar til onsdagen, så er det én ting mindre å tenke på."],
+    ["tr8","Dårlig dag? Ti minutter","p","Ti minutter, ikke null."]]},
+  {id:"ma", n:"Mat", f:"#CFE6B8", v:[
+    ["ma1","Planlegg ukas middager","u","Del av søndagssjekken.",{son:1}],
+    ["ma2","Protein til hvert måltid","d","Dagens protein ser du under I dag."],
+    ["ma3","Halve tallerkenen grønt","d","Grønnsaker på halve tallerkenen."],
+    ["ma4","Vann først","d","Før kaffe og før snacks."],
+    ["ma5","Ikke spis fra posen","d","Legg det i en skål."],
+    ["ma6","Lag maten hjemme","d","",{r:"De fleste kvelder"}],
+    ["ma7","Sunn snacks i kjøleskapet","u","Klar til bruk når sulten kommer."],
+    ["ma8","Kos er planlagt","d","Planlagt, ikke grepet i farta. Trykk på dagene for å endre dem."]]},
+  {id:"so", n:"Søvn", f:"#C5CDF0", v:[
+    ["so1","Samme leggetid","d","Også i helga."],
+    ["so2","Skjerm av før senga","d","En halvtime før du legger deg."],
+    ["so3","Ingen sen kaffe","d","Siste kopp midt på ettermiddagen."],
+    ["so4","Kjølig og mørkt soverom","d",""],
+    ["so5","Rolig kveldsrutine","d","Lesing eller tøying, for eksempel."],
+    ["so6","Lad mobilen utenfor","d","Ikke på soverommet."],
+    ["so7","Opp til samme tid","d","Hver dag."],
+    ["so8","Skriv ned morgendagen","d","Få gjøremålene ut av hodet før du sover."]]},
+  {id:"st", n:"Stress og jobb", f:"#F3DFA6", v:[
+    ["st1","Fast slutt på jobben","d","Skriv klokkeslettet i notatet under.",{arb:1}],
+    ["st2","PC-en lukket og vekk","d","Ute av syne etter jobb.",{arb:1}],
+    ["st3","Ingen jobbmail på kvelden","d","Gjelder mobilen også.",{arb:1}],
+    ["st4","Ordentlig lunsj","d","Vekk fra pulten.",{arb:1}],
+    ["st5","Tre viktigste oppgaver","d","Velg dem om morgenen.",{arb:1}],
+    ["st6","Gåtur mellom øktene","d","Fem til ti minutter ute mellom arbeidsøktene på hjemmekontoret.",{arb:1}],
+    ["st7","Én kveld for meg selv","u",""],
+    ["st8","Si nei til småtteriet","p","Nei, eller ikke nå, til småting som spiser opp dagen."]]},
+  {id:"ba", n:"Aktiv med barna", f:"#B9E3DD", v:[
+    ["ba1","Ut sammen i helga","u","",{r:"Hver helg"}],
+    ["ba2","Gå eller sykle dit","p","Til aktivitetene deres, når det går."],
+    ["ba3","Lek med, ikke bare se på","p",""],
+    ["ba4","Ett nytt eventyr","m","En tur eller et nytt sted."],
+    ["ba5","Kveldstur etter middag","u","Hele familien.",{n:2}],
+    ["ba6","La dem velge","p","Barna bestemmer aktiviteten av og til."],
+    ["ba7","Mobilen vekk","d","Når du er sammen med barna."],
+    ["ba8","Si ja når de spør","p","Når de vil ha deg med."]]},
+  {id:"hu", n:"Hodet", f:"#E3C8EA", v:[
+    ["hu1","Aldri to på rad","p","Én glipp er greit. To er et mønster."],
+    ["hu2","Framgang, ikke perfekt","p",""],
+    ["hu3","Feir små seire","u",""],
+    ["hu4","Husk hvorfor","p","Barna. Særlig når det er tungt."],
+    ["hu5","Snakk pent til deg selv","p","Som du ville snakket til en venn."],
+    ["hu6","Bare i dag","p","Tenk på dagen i dag, ikke hele målet."],
+    ["hu7","Lær av dårlige dager","p","Ikke straff deg for dem."],
+    ["hu8","Happy Monday","p","Hver dag er en ny start."]]},
+  {id:"ve", n:"Venner", f:"#F5C6D4", v:[
+    ["ve1","Si ja til invitasjoner","p","Også når sofaen frister."],
+    ["ve2","Inviter gjengen på noe aktivt","m","En fjelltur, for eksempel."],
+    ["ve3","Besøk vennene hjemme","k","Gjengen fra hjembygda.",{r:"Noen ganger i året"}],
+    ["ve4","Fortell noen om målet","e","Et par venner som kan heie på deg."],
+    ["ve5","Tren med en makker","u","Minst én økt."],
+    ["ve6","Sunn middag for venner","k","",{r:"Nå og da"}],
+    ["ve7","Ta kontakt med én venn","u",""],
+    ["ve8","Vær den som hjelper","p","Flytting, terrasse eller hva det måtte være."]]},
+  {id:"ov", n:"Oversikt", f:"#C3DFF2", v:[
+    ["ov1","Vei deg","u","Samme dag, samme tid. Hentes fra vekta du logger.",{auto:"vekt"}],
+    ["ov2","Logg hver økt","p","Under Trening."],
+    ["ov3","Mål midja","m","Hentes fra målebåndet under Kropp.",{auto:"liv"}],
+    ["ov4","Kryss av dagen","d","Hver kveld."],
+    ["ov5","Ta et bilde","m","Ta det med mobilkameraet. Appen lagrer ikke bilder."],
+    ["ov6","Se tilbake på uka","u","Del av søndagssjekken. Ti minutter.",{son:1}],
+    ["ov7","Hvor mye energi?","d","Fra 1 til 5. Det er dette hele kartet handler om.",{auto:"energi"}],
+    ["ov8","Gå gjennom hele kartet","k",""]]}
+].map(o => ({id:o.id, n:o.n, f:o.f,
+  v:o.v.map(x => Object.assign({id:x[0], t:x[1], r:x[2], h:x[3], o:o.id, n:1}, x[4] ? Object.assign({}, x[4], {r:x[2], rt:x[4].r}) : {}))}));
+const KARTVANER = KART.reduce((a,o)=>a.concat(o.v), []);
+const RYTME = {d:"Hver dag", u:"Hver uke", m:"Hver måned", k:"Hvert kvartal", e:"Én gang", p:"En holdning"};
+const UKEDAGER = [[1,"ma"],[2,"ti"],[3,"on"],[4,"to"],[5,"fr"],[6,"lø"],[0,"sø"]];
+const TOMTKART = {logg:{}, energi:{}, notat:{}, kos:[2,5,6]};
+
+let kartOmr = null, kartVane = null, kartRunde = false;
+
+function fiksKart(k){
+  k = (k && typeof k === "object" && !Array.isArray(k)) ? k : {};
+  return {logg:k.logg||{}, energi:k.energi||{}, notat:k.notat||{},
+    kos:Array.isArray(k.kos) ? k.kos : TOMTKART.kos.slice()};
+}
+function flettKart(inn){            // ved gjenoppretting: det som alt er på telefonen vinner
+  if(!inn) return;
+  const g = fiksKart(inn), her = S.kart, tomt = !Object.keys(her.logg).length && !Object.keys(her.notat).length;
+  for(const [d,o] of Object.entries(g.logg)) her.logg[d] = Object.assign({}, o, her.logg[d]||{});
+  her.energi = Object.assign({}, g.energi, her.energi);
+  her.notat  = Object.assign({}, g.notat, her.notat);
+  if(tomt) her.kos = g.kos;
+}
+const finnVane = id => KARTVANER.find(v=>v.id===id);
+const rytmeTekst = v => v.rt || (v.arb ? "Hver arbeidsdag" : v.n>1 ? v.n+" ganger i uka" : RYTME[v.r]);
+const helg = () => [0,6].includes(new Date().getDay());
+const gjelderIDag = v => v.r==="d" && !(v.arb && helg());
+
+function periodeStart(r){
+  const n = new Date();
+  if(r==="d") return idag();
+  if(r==="u") return forSiden((n.getDay()+6)%7);      // mandag
+  if(r==="m") return iso(new Date(n.getFullYear(), n.getMonth(), 1, 12));
+  if(r==="k") return iso(new Date(n.getFullYear(), Math.floor(n.getMonth()/3)*3, 1, 12));
+  return "0000";
+}
+function autoDager(v){
+  if(v.auto==="vekt")   return Object.keys(S.vekt);
+  if(v.auto==="liv")    return Object.keys(S.mal).filter(d=>S.mal[d] && S.mal[d].liv);
+  if(v.auto==="energi") return Object.keys(S.kart.energi);
+  if(v.auto==="gym")    return Object.keys(S.okter).filter(d=>S.okter[d] && S.okter[d].gym);
+  if(v.auto==="hjemme") return Object.keys(S.okter).filter(d=>
+    Object.keys(S.okter[d]||{}).some(k=>k!=="gym" && k!=="sykkel"));
+  return [];
+}
+function vaneDager(v){
+  const a = Object.keys(S.kart.logg).filter(d=>S.kart.logg[d][v.id]);
+  return [...new Set(a.concat(autoDager(v)))].sort();
+}
+function antallNaa(v){
+  const fra = periodeStart(v.r);
+  return vaneDager(v).filter(d=>d>=fra && d<=idag()).length;
+}
+const erGjort = v => v.r!=="p" && antallNaa(v) >= v.n;
+
+function veksleKart(id){
+  const v = finnVane(id), d = idag(), L = S.kart.logg;
+  if(!v || v.r==="p") return;
+  const fra = periodeStart(v.r);
+  const slett = k => { delete L[k][id]; if(!Object.keys(L[k]).length) delete L[k]; };
+  if(L[d] && L[d][id]) slett(d);
+  else if(erGjort(v)){
+    const egne = Object.keys(L).filter(k=>k>=fra && L[k][id]).sort();
+    if(!egne.length) return varsle("Hentet fra det du har logget. Endre det der.");
+    slett(egne[egne.length-1]);
+  }
+  else { L[d] = L[d] || {}; L[d][id] = 1; }
+  lagre(); tegn();
+}
+
+function kartRad(v, medOmr){
+  const av = erGjort(v), c = antallNaa(v);
+  return `<li class="rad"><button class="kryss" aria-pressed="${av}" aria-label="${esc(v.t)}"
+      data-act="kartKryss" data-id="${v.id}">${av?"✓":""}</button>
+    <button class="kartlenke" data-act="kartTil" data-id="${v.id}">${esc(v.t)}</button>
+    <span class="mono" style="font-size:11px;color:var(--mute)">${v.n>1 ? c+"/"+v.n : medOmr||""}</span></li>`;
+}
+function energiRad(){
+  const e = S.kart.energi[idag()];
+  return `<div class="flex" style="margin-top:10px;gap:6px">` + [1,2,3,4,5].map(n=>
+    `<button class="brikke mono" style="padding:11px 0;text-align:center;background:${e===n?"var(--ink)":"#FFF"};
+      color:${e===n?"var(--paper)":"var(--ink)"}" aria-pressed="${e===n}" aria-label="Energi ${n} av 5"
+      data-act="kartEnergi" data-n="${n}">${n}</button>`).join("") + `</div>`;
+}
+function sondagKort(){
+  return `<section class="kort"><span class="etikett">SØNDAGSSJEKKEN</span>
+    <p class="hjelp" style="margin-top:6px">Alt i én sving: se tilbake, planlegg øktene, planlegg maten.</p>
+    <ul class="rein">` + ["ov6","tr6","ma1"].map(id=>kartRad(finnVane(id))).join("") + `</ul></section>`;
+}
+const sondagIgjen = () => new Date().getDay()===0 && ["ov6","tr6","ma1"].some(id=>!erGjort(finnVane(id)));
+
+function vKart(){
+  if(kartRunde) return vKartRunde();
+  if(kartOmr) return vKartOmr();
+  const celle = o => {
+    const prikker = o.v.map(v=>`<i class="${v.r==="p"?"p":erGjort(v)?"g":""}"></i>`);
+    prikker.splice(4,0,`<i class="m"></i>`);
+    return `<button class="kartcelle" style="background:${o.f}" data-act="kartOmr" data-id="${o.id}">
+      <b>${esc(o.n)}</b><span class="prikker" aria-hidden="true">${prikker.join("")}</span></button>`;
+  };
+  const c = KART.map(celle);
+  c.splice(4,0,`<div class="kartcelle midt"><b>${esc(KARTMAAL)}</b></div>`);
+  const dag = KARTVANER.filter(gjelderIDag), gjort = dag.filter(erGjort).length;
+  let h = `<section class="kort"><div class="mellom"><span class="etikett">KART 2027</span>
+      <span class="mono" style="font-size:11px;color:var(--mute)">${gjort} av ${dag.length} i dag</span></div>
+    <div class="kartrute" style="margin-top:12px">${c.join("")}</div>
+    <p class="hjelp" style="margin-top:10px">Fylt prikk er gjort. Liten prikk er en holdning, den krysses ikke av.</p>
+    <button class="knapp stor" style="margin-top:12px" data-act="kartRunde">Kryss av dagen</button></section>`;
+  h += `<section class="kort"><span class="etikett">ENERGI I DAG</span>${energiRad()}</section>`;
+  return new Date().getDay()===0 ? sondagKort()+h : h+sondagKort();
+}
+
+function vKartRunde(){
+  let h = `<section class="kort"><button class="lenke" data-act="kartHjem">‹ Hele kartet</button>
+    <p class="hjelp" style="margin-top:10px">Det som gjelder i dag. Alt trenger ikke være på plass hver dag.</p></section>`;
+  for(const o of KART){
+    const l = o.v.filter(v=>gjelderIDag(v) && v.auto!=="energi");
+    if(l.length) h += `<section class="kort" style="border-left:6px solid ${o.f}">
+      <span class="etikett">${esc(o.n).toUpperCase()}</span><ul class="rein">${l.map(v=>kartRad(v)).join("")}</ul></section>`;
+  }
+  return h + `<section class="kort"><span class="etikett">ENERGI I DAG</span>${energiRad()}</section>`;
+}
+
+function vKartOmr(){
+  const o = KART.find(x=>x.id===kartOmr);
+  const c = o.v.map(v=>`<button class="kartcelle vane${erGjort(v)?" gjort":""}" aria-pressed="${kartVane===v.id}"
+    ${erGjort(v)?`style="background:${o.f}"`:""} data-act="kartVane" data-id="${v.id}"><b>${esc(v.t)}</b>
+    <small>${v.r==="p"?"":erGjort(v)?"✓":v.n>1?antallNaa(v)+"/"+v.n:""}</small></button>`);
+  c.splice(4,0,`<div class="kartcelle" style="background:${o.f}"><b style="font-size:14px">${esc(o.n)}</b></div>`);
+  let h = `<section class="kort"><button class="lenke" data-act="kartHjem">‹ Hele kartet</button>
+    <div class="kartrute" style="margin-top:12px">${c.join("")}</div>`;
+  if(!kartVane) h += `<p class="hjelp" style="margin-top:10px">Trykk på en vane for detaljer og avkryssing.</p>`;
+  h += `</section>`;
+  const v = kartVane && finnVane(kartVane);
+  if(!v) return h;
+  const d = vaneDager(v), av = erGjort(v);
+  h += `<section class="kort" id="kartdetalj" style="border-left:6px solid ${o.f}">
+    <span class="etikett" style="color:var(--mute)">${rytmeTekst(v).toUpperCase()}</span>
+    <div style="font-size:17px;margin-top:6px">${esc(v.t)}</div>
+    ${v.h ? `<p class="hjelp" style="margin-top:6px">${esc(v.h)}</p>` : ""}`;
+  if(v.id==="ma8"){
+    const kosNaa = S.kart.kos.includes(new Date().getDay());
+    h += `<div style="display:flex;gap:5px;margin-top:12px">` + UKEDAGER.map(([n,t])=>{
+      const p = S.kart.kos.includes(n);
+      return `<button class="brikke" style="flex:1;padding:10px 0;text-align:center;background:${p?o.f:"#FFF"}"
+        aria-pressed="${p}" data-act="kartKos" data-n="${n}">${t}</button>`; }).join("") + `</div>
+      <p class="hjelp" style="margin-top:8px">${kosNaa?"I dag er en kosedag.":"I dag er ikke en kosedag."}</p>`;
+  }
+  if(v.auto==="energi") h += energiRad();
+  else if(v.r!=="p") h += `<button class="knapp stor${av?" stille":""}" style="margin-top:12px"
+      data-act="kartKryss" data-id="${v.id}">${av?"✓ Gjort":v.n>1?"Gjort i dag ("+antallNaa(v)+" av "+v.n+")":"Marker som gjort"}</button>`;
+  if(d.length) h += `<div class="mono" style="font-size:11.5px;color:var(--mute);margin-top:10px">
+      ${d.length} ${d.length===1?"gang":"ganger"} totalt · sist ${kort(d[d.length-1])}</div>`;
+  h += `<textarea class="felt" id="kart_notat" aria-label="Notat" style="margin-top:12px;min-height:58px;resize:vertical"
+      placeholder="Eget notat" data-id="${v.id}" data-blur="kartNotat">${esc(S.kart.notat[v.id]||"")}</textarea></section>`;
+  return h;
+}
+
 /* ═══ Innstillinger ═══════════════════════════════════════ */
 
 let utkast = null;      // egen økt under arbeid
@@ -1294,7 +1553,7 @@ function vInnst(){
 /* ═══ Tegning ═════════════════════════════════════════════ */
 
 const FANER = [["fokus","I dag"],["dag","Mat"],["kropp","Kropp"],["trening","Trening"],
-  ["uke","Uke"],["vaner","Vaner"],["innst","Innst."]];
+  ["uke","Uke"],["kart","Kart"],["vaner","Vaner"],["innst","Innst."]];
 
 function tegnTopp(){
   const d = Object.keys(S.vekt).sort();
@@ -1320,7 +1579,7 @@ function tegnFaner(){
 function tegn(){
   tegnTopp(); tegnFaner();
   const v = {fokus:vFokus, dag:vDag, kropp:vKropp, trening:vTrening, uke:vUke,
-    vaner:vVaner, innst:vInnst}[fane];
+    kart:vKart, vaner:vVaner, innst:vInnst}[fane];
   $("hoved").innerHTML = v();
   if(fane==="trening" && urId) tegnUr();
   const sok = $("sok");
@@ -1359,7 +1618,29 @@ function tegnUr(){
 function lesFelt(id){ const n = $(id); return n ? num(n.value) : null; }
 
 const HANDLING = {
-  gaTil: e => { fane = e.dataset.fane; window.scrollTo(0,0); tegn(); },
+  kartOmr:   e => { kartOmr = e.dataset.id; kartVane = null; window.scrollTo(0,0); tegn(); },
+  kartHjem:  () => { kartOmr = kartVane = null; kartRunde = false; window.scrollTo(0,0); tegn(); },
+  kartRunde: () => { kartRunde = true; window.scrollTo(0,0); tegn(); },
+  kartVane:  e => { kartVane = e.dataset.id; tegn(); $("kartdetalj").scrollIntoView({block:"nearest"}); },
+  kartTil:   e => { fane = "kart"; kartRunde = false; kartOmr = finnVane(e.dataset.id).o; HANDLING.kartVane(e); },
+  kartKryss: e => veksleKart(e.dataset.id),
+  kartEnergi: e => {
+    const n = +e.dataset.n, d = idag();
+    if(S.kart.energi[d]===n) delete S.kart.energi[d]; else S.kart.energi[d] = n;
+    lagre(); tegn();
+  },
+  kartKos: e => {
+    const n = +e.dataset.n, k = S.kart.kos;
+    S.kart.kos = k.includes(n) ? k.filter(x=>x!==n) : k.concat([n]);
+    lagre(); tegn();
+  },
+  kartNotat: e => {
+    const t = e.value.trim();
+    if(t) S.kart.notat[e.dataset.id] = t; else delete S.kart.notat[e.dataset.id];
+    lagre();
+  },
+
+  gaTil: e => { kartOmr = kartVane = null; kartRunde = false; fane = e.dataset.fane; window.scrollTo(0,0); tegn(); },
 
   settVekt: e => {
     const v = lesFelt(e.dataset.felt);
