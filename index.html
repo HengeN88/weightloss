@@ -115,7 +115,7 @@ const TOM = {
   vekt:{}, maltider:{}, favoritter:{}, okter:{}, vaner:{},
   skritt:{}, sovn:{}, mal:{}, maler:{}, egneMat:[],
   innst: Object.assign({}, STANDARD_INNST), program: null, programVersjon: 2, sisteBackup: null,
-  kart: null
+  kart: null, vekter:{}, enhetValg:{}
 };
 
 let S = JSON.parse(JSON.stringify(TOM));
@@ -352,6 +352,112 @@ const MAT = [
 
 const ENHETER = ["100 g","100 ml","stk","porsjon","skive","ss","glass"];
 
+/* Gram per mål: [dl, stk/skive/porsjon, ss, ts]. 0 = ikke kjent, da spør appen.
+   Hovedkilde: «Mål, vekt og porsjonsstørrelser for matvarer» (Mattilsynet, UiO,
+   Helsedirektoratet 2015). Resten er anslag. Mangler ss og ts, regnes de fra dl. */
+const GRAM = {
+"Skyr naturell":[100,0,18,7],"Cottage cheese":[100,0,16],"Kesam mager":[100,0,18,7],
+"Gresk yoghurt 2 %":[100,0,18,7],"Egg, stort":[100,55],"Proteinpulver":[40],"Proteinbar":[0,55],
+"Grillpølse":[0,80],"Makrell i tomat":[100],"Tunfisk i vann":[95,0,14],"Reker":[70],
+"Norvegia":[40],"Mager ost 16 %":[40],"Lettmelk 1 %":[100],"Skummet melk":[100],
+"Havregryn":[40,0,6],"Grovbrød":[0,40],"Knekkebrød":[0,12],"Ris, kokt":[80],"Pasta, kokt":[60],
+"Poteter, kokt":[65],"Søtpotet":[60],"Couscous, kokt":[70],"Linser, kokt":[100,0,18],
+"Kikerter":[75,0,19],"Taco lefse":[0,40],"Brokkoli":[35],"Blomkål":[45],"Gulrot":[50],
+"Tomat":[70],"Agurk":[55],"Paprika":[55],"Salatblanding":[25],"Løk":[55],"Erter, frosne":[60],
+"Mais":[70],"Banan":[75,120],"Eple":[50,165],"Appelsin":[70,130],"Blåbær":[55],"Jordbær":[60],
+"Smør":[85,0,15,7],"Olivenolje":[92,0,14],"Majones":[95,0,13,6],"Rømme 35 %":[100,0,18,7],
+"Lettrømme 10 %":[100,0,18,7],"Mandler":[60],"Peanøttsmør":[107,0,16],"Potetgull":[12],
+"Frossenpizza, halv":[0,200],"Kaffe, svart":[100,200],"Rødvin":[100,150]
+};
+
+const erVolum = e => e==="100 ml" || e==="ss" || / l$/.test(e);
+const egenEnhet = e => !["100 g","100 ml","ss"].includes(e);      // stk, skive, 30 g, 0,5 l …
+
+/* Hvor mange gram er én av enheten u? null = ukjent. "e" er varens egen enhet. */
+function gramPer(navn, e, u){
+  if(u==="g") return 1;
+  if(u==="kg") return 1000;
+  const o = S.vekter[navn] || {}, t = GRAM[navn] || [];
+  if(u==="e"){
+    if(/ g$/.test(e)) return num(e);
+    if(e==="100 ml") return gramPer(navn, e, "dl");
+    if(/ l$/.test(e)) return num(e)*10*gramPer(navn, e, "dl");
+    if(e==="ss") return gramPer(navn, e, "ss");
+    return o.e || t[1] || null;
+  }
+  const dl = o.dl || t[0] || (o.ss && o.ss/0.15) || (o.ts && o.ts/0.05) || (erVolum(e) ? 100 : null);
+  if(u==="dl") return dl;
+  if(u==="ml") return dl && dl/100;
+  const del = u==="ss" ? 0.15 : 0.05, fast = u==="ss" ? t[2] : t[3];
+  return o[u] || (o.dl ? o.dl*del : fast || (u==="ts" && t[2] ? t[2]/3 : dl && dl*del));
+}
+const enhetNavn = (e,u) => u!=="e" ? u : /^\d/.test(e) ? "× "+e : e;
+function enhetsliste(e){
+  return (egenEnhet(e) ? ["e"] : []).concat(["g","kg","dl","ss","ts"], e==="100 ml" ? ["ml"] : []);
+}
+const enhetValg = (e,u) => enhetsliste(e).map(x=>
+  `<option value="${x}"${x===u?" selected":""}>${esc(enhetNavn(e,x))}</option>`).join("");
+const pen = x => x>=100 ? Math.round(x) : +x.toPrecision(3);
+const mengdeTekst = a => String(a).replace(".",",");
+
+/* Kalorier og protein for a enheter av en vare med verdiene b = {e,k,p} */
+function regnMat(navn, b, a, u){
+  const f = u==="e" ? a : a * gramPer(navn, b.e, u) / gramPer(navn, b.e, "e");
+  return {k:Math.round(b.k*f), p:Math.round(b.p*f*10)/10};
+}
+function lagMat(navn, b, a, u){
+  return Object.assign({n:navn+" ("+mengdeTekst(a)+" "+enhetNavn(b.e,u)+")",
+    v:navn, b:{e:b.e, k:b.k, p:b.p}, a, u}, regnMat(navn, b, a, u));
+}
+/* Mat logget før enhetene kom: finn vare og mengde igjen fra teksten */
+function medEnhet(m){
+  if(m.b) return m;
+  const t = /^(.*) \(([\d,]+) (g|ml|× .+)\)$/.exec(m.n);
+  const vare = t && alleMat().find(x=>x.n===t[1]);
+  if(vare){
+    const u = t[3]==="g" || t[3]==="ml" ? t[3] : vare.e==="ss" ? "ss" : "e";
+    const passer = u==="g" ? vare.e==="100 g" : u==="ml" ? vare.e==="100 ml" : t[3]==="× "+vare.e;
+    let a = num(t[2]);
+    if(passer){
+      const per = u==="g" || u==="ml" ? 100 : 1;
+      if(vare.k>0 && Math.round(vare.k*a/per)!==m.k){       // teksten var avrundet, f.eks. 1,5 stk
+        const b = pen(m.k/vare.k*per);
+        a = Math.abs(b-a)<=0.51 ? b : null;
+      }
+      if(a) return Object.assign({}, m, {v:vare.n, b:{e:vare.e,k:vare.k,p:vare.p}, a, u});
+    }
+  }
+  return Object.assign({}, m, {v:m.n, b:{e:"porsjon",k:m.k,p:m.p}, a:1, u:"e"});
+}
+
+/* Spør om vekta og husker svaret for varen */
+function sporVekt(navn, e, u){
+  const na = gramPer(navn, e, u);
+  const svar = prompt("Hva veier 1 "+(u==="e"?e:u)+" "+navn+", i gram?", na ? mengdeTekst(pen(na)) : "");
+  if(svar===null) return false;
+  const g = num(svar);
+  if(g===null || g<=0){ varsle("Skriv vekta i gram."); return false; }
+  S.vekter[navn] = Object.assign({}, S.vekter[navn], {[u]:g});
+  lagre(); return true;
+}
+/* Sørger for at vi kan regne om til enheten u */
+function sikreVekt(navn, e, u){
+  if(u==="e") return true;
+  return (gramPer(navn,e,"e") || sporVekt(navn,e,"e")) && (gramPer(navn,e,u) || sporVekt(navn,e,u));
+}
+/* Hvilken omregning som brukes, og som du kan rette */
+function omregning(navn, e, u){
+  if(u==="e" || (erVolum(e) && u!=="g" && u!=="kg")) return null;
+  if(u==="ml") return "dl";
+  if(u!=="g" && u!=="kg") return u;
+  return / g$/.test(e) ? null : e==="100 ml" || / l$/.test(e) ? "dl" : e==="ss" ? "ss" : "e";
+}
+function omregningLenke(navn, e, u, i){
+  const o = omregning(navn, e, u);
+  return o ? `<button class="lenke" style="font-size:12px;padding:6px 0" data-act="rettVekt" data-u="${o}" data-i="${i}">1
+    ${esc(o==="e"?e:o)} ≈ ${mengdeTekst(pen(gramPer(navn,e,o)))} g</button>` : "";
+}
+
 const MALTIDSTYPER = ["Frokost","Lunsj","Mellom","Middag","Kvelds","Ekstra"];
 
 /* Foreslår måltid ut fra klokka, så du sjelden trenger å velge */
@@ -478,7 +584,7 @@ function importer(fil){
     try {
       const inn = migrer(JSON.parse(leser.result));
       if(!inn || typeof inn !== "object" || !inn.vekt) throw new Error("format");
-      for(const felt of ["vekt","maltider","skritt","sovn","mal","okter","vaner","maler","favoritter"]){
+      for(const felt of ["vekt","maltider","skritt","sovn","mal","okter","vaner","maler","favoritter","vekter","enhetValg"]){
         S[felt] = Object.assign({}, inn[felt]||{}, S[felt]||{});
       }
       flettKart(inn.kart);
@@ -679,17 +785,39 @@ function vFokus(){
 /* ═══ Dag ═════════════════════════════════════════════════ */
 
 let sokTekst = "", valgtMat = null, egenModus = false, malModus = false, valgtMaltid = null;
+let valgtA = 100, valgtU = "g", valgtRort = false;   // mengden som er i ferd med å legges til
+let sistRort = null;                                 // raden der tallet nettopp ble skrevet
+
+function velg(m){
+  valgtMat = m; valgtRort = false;
+  const u = S.enhetValg[m.n];
+  valgtU = enhetsliste(m.e).includes(u) && (u==="e" || (gramPer(m.n,m.e,u) && gramPer(m.n,m.e,"e"))) ? u
+    : m.e==="100 g" ? "g" : m.e==="100 ml" ? "dl" : m.e==="ss" ? "ss" : "e";
+  valgtA = standardMengde(valgtU);
+}
+const standardMengde = u => u==="g" || u==="ml" ? 100 : u==="kg" ? 0.1 : 1;
+function valgtSum(){
+  if(!(valgtA>0)) return "–";
+  const r = regnMat(valgtMat.n, valgtMat, valgtA, valgtU);
+  return tall(r.k)+" kcal · "+nk(r.p)+" g protein";
+}
+function dagMaalere(d){
+  return maaler("Kalorier", dagensKcal(d), iKcal(), "kcal", "var(--steel)") +
+    `<div style="height:14px"></div>` +
+    maaler("Protein", Math.round(dagensProt(d)), iProt(), "g", "var(--signal)");
+}
+const radSum = m => m.k+" kcal · "+nk(m.p,0)+" g";
+function gruppeSum(liste){
+  return liste.reduce((a,m)=>a+m.k,0)+` kcal<span style="color:var(--mute)"> · ${nk(liste.reduce((a,m)=>a+m.p,0),0)} g</span>`;
+}
+const gruppe = m => m.t || "Uplassert";
 
 function vDag(){
   const d = idag();
   const dagens = S.maltider[d] || [];
   let h = "";
 
-  h += `<section class="kort">
-    ${maaler("Kalorier", dagensKcal(d), iKcal(), "kcal", "var(--steel)")}
-    <div style="height:14px"></div>
-    ${maaler("Protein", Math.round(dagensProt(d)), iProt(), "g", "var(--signal)")}
-  </section>`;
+  h += `<section class="kort" id="dagmaalere">${dagMaalere(d)}</section>`;
 
   /* Matsøk */
   if(!valgtMaltid) valgtMaltid = standardMaltid();
@@ -719,18 +847,22 @@ function vDag(){
       </div>`;
   } else if(valgtMat){
     const m = valgtMat;
-    const per100 = m.e==="100 g" || m.e==="100 ml";
     h += `<div style="margin-top:12px"><div class="mellom">
       <strong style="font-size:15px">${esc(m.n)}</strong>
       <button class="lenke" data-act="nullstillMat">Bytt</button></div>
       <div class="mono" style="font-size:11.5px;color:var(--mute);margin-top:3px">
         ${m.k} kcal · ${nk(m.p)} g protein per ${m.e}</div>
-      <div class="flex" style="margin-top:10px;align-items:center">
-        <input class="felt mono" id="m_mengde" inputmode="decimal" value="${per100?100:1}"
-          data-enter="leggValgt" style="flex:0 0 92px">
-        <span class="mono" style="font-size:12.5px;color:var(--mute)">${per100?(m.e==="100 g"?"gram":"ml"):m.e}</span>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <input class="felt mono" id="m_mengde" inputmode="decimal" value="${mengdeTekst(valgtA)}"
+          aria-label="Mengde" data-live="valgtMengde" data-enter="leggValgt" style="flex:1">
+        <select class="felt" id="m_enhet" aria-label="Enhet" data-endre="valgtEnhet"
+          style="flex:0 0 104px">${enhetValg(m.e, valgtU)}</select>
         <button class="knapp" style="flex:0 0 auto" data-act="leggValgt">Legg til</button>
-      </div></div>`;
+      </div>
+      <div class="mellom" style="margin-top:8px">
+        <span class="mono" id="m_sum" style="font-size:12.5px">${valgtSum()}</span>
+        ${omregningLenke(m.n, m.e, valgtU, "")}</div>
+      </div>`;
   } else {
     const q = sokTekst.trim().toLowerCase();
     let treff;
@@ -819,18 +951,25 @@ function vDag(){
     });
     const rekkefolge = MALTIDSTYPER.concat(["Uplassert"]).filter(t=>grupper[t]);
     for(const t of rekkefolge){
-      const k = grupper[t].reduce((a,x)=>a+x[0].k, 0);
-      const p = grupper[t].reduce((a,x)=>a+x[0].p, 0);
       h += `<div style="border-top:1px solid var(--hair);margin-top:12px;padding-top:10px">
         <div class="mellom">
           <span class="etikett">${t.toUpperCase()}</span>
-          <span class="mono" style="font-size:12px">${k} kcal<span style="color:var(--mute)"> · ${nk(p,0)} g</span></span>
+          <span class="mono" style="font-size:12px" data-gruppe="${t}">${gruppeSum(grupper[t].map(x=>x[0]))}</span>
         </div>
         <ul class="rein" style="margin-top:4px">` +
-        grupper[t].map(x=>`<li class="rad" style="border-top:none;padding:6px 0">
-          <span style="flex:1">${esc(x[0].n)}</span>
-          <span class="mono" style="font-size:12px;color:var(--mute)">${x[0].k} · ${nk(x[0].p,0)} g</span>
-          <button class="fjern" data-act="fjernMat" data-i="${x[1]}" aria-label="Fjern">×</button></li>`).join("") +
+        grupper[t].map(x=>{
+          const m = medEnhet(x[0]), i = x[1];
+          return `<li style="padding:8px 0">
+          <div style="display:flex;align-items:center;gap:10px">
+            <span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(m.v)}</span>
+            <span class="mono" id="sum_${i}" style="font-size:12px;color:var(--mute);white-space:nowrap">${radSum(m)}</span>
+            <button class="fjern" style="padding:4px 6px" data-act="fjernMat" data-i="${i}" aria-label="Fjern ${esc(m.v)}">×</button></div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:4px">
+            <input class="felt mono" style="flex:0 0 84px;padding:7px 9px" inputmode="decimal" value="${mengdeTekst(m.a)}"
+              aria-label="Mengde ${esc(m.v)}" data-live="radMengde" data-blur="radFerdig" data-enter="radFerdig" data-i="${i}">
+            <select class="felt" style="flex:0 0 104px;padding:7px 6px" aria-label="Enhet ${esc(m.v)}"
+              data-endre="radEnhet" data-i="${i}">${enhetValg(m.b.e, m.u)}</select>
+            ${omregningLenke(m.v, m.b.e, m.u, i)}</div></li>`;}).join("") +
         `</ul></div>`;
     }
   }
@@ -1653,22 +1792,59 @@ const HANDLING = {
   byttModus: () => { egenModus = !egenModus; valgtMat = null; tegn(); },
   settMaltid: e => { valgtMaltid = e.dataset.t; tegn(); },
   nullstillMat: () => { valgtMat = null; tegn(); },
-  velgMat: e => { valgtMat = alleMat().find(m=>m.n===e.dataset.navn); egenModus = false; tegn(); },
+  velgMat: e => { velg(alleMat().find(m=>m.n===e.dataset.navn)); egenModus = false; tegn(); },
 
   leggValgt: () => {
     const m = valgtMat; if(!m) return;
     const a = lesFelt("m_mengde");
     if(a===null || a<=0) return varsle("Skriv en mengde.");
-    const per100 = m.e==="100 g" || m.e==="100 ml";
-    const f = per100 ? a/100 : a;
-    const enh = m.e==="100 g" ? " g" : m.e==="100 ml" ? " ml" : " × "+m.e;
-    leggTilMat({n:m.n+" ("+nk(a,0)+enh+")", k:Math.round(m.k*f), p:Math.round(m.p*f*10)/10}, m.n);
+    S.enhetValg[m.n] = valgtU;
+    leggTilMat(lagMat(m.n, m, a, valgtU), m.n);
     valgtMat = null; sokTekst = ""; tegn();
+  },
+  valgtMengde: e => { valgtA = num(e.value); valgtRort = true; $("m_sum").textContent = valgtSum(); },
+  valgtEnhet: e => {
+    if(sikreVekt(valgtMat.n, valgtMat.e, e.value)){
+      valgtU = e.value;
+      if(!valgtRort || !(valgtA>0)) valgtA = standardMengde(valgtU);
+    }
+    tegn();
+  },
+  rettVekt: e => {
+    const i = e.dataset.i;
+    if(i===""){ if(sporVekt(valgtMat.n, valgtMat.e, e.dataset.u)) tegn(); return; }
+    const m = dagensRad(i);
+    if(m && sporVekt(m.v, m.b.e, e.dataset.u)){ settRad(i, m, m.a, m.u); tegn(); }
+  },
+  /* Endre mat som alt er logget. Tallene følger med mens du skriver. */
+  radMengde: e => {
+    const i = e.dataset.i, m = dagensRad(i), a = num(e.value);
+    if(!m || a===null || a<=0) return;
+    sistRort = i;
+    const ny = settRad(i, m, a, m.u), d = idag();
+    $("sum_"+i).textContent = radSum(ny);
+    $("dagmaalere").innerHTML = dagMaalere(d);
+    document.querySelector('[data-gruppe="'+gruppe(ny)+'"]').innerHTML =
+      gruppeSum(S.maltider[d].filter(x=>gruppe(x)===gruppe(ny)));
+  },
+  radFerdig: e => { const m = dagensRad(e.dataset.i); if(m) e.value = mengdeTekst(m.a); },
+  radEnhet: e => {
+    const i = e.dataset.i, m = dagensRad(i), u = e.value;
+    if(m && sikreVekt(m.v, m.b.e, u) && sikreVekt(m.v, m.b.e, m.u)){
+      /* Skrev du nettopp tallet, beholdes det. Ellers regnes samme mengde om. */
+      const a = sistRort===i ? m.a
+        : pen(m.a * gramPer(m.v, m.b.e, m.u) / gramPer(m.v, m.b.e, u));
+      settRad(i, m, a, u);
+      S.enhetValg[m.v] = u; lagre();
+    }
+    sistRort = null; tegn();
   },
   leggEngangs: () => {
     const n = $("e_navn").value.trim(), k = lesFelt("e_k"), p = lesFelt("e_p");
     if(!n || k===null || p===null) return varsle("Fyll inn navn, kcal og protein.");
-    leggTilMat({n, k:Math.round(k), p}, n); tegn();
+    const e = $("e_e").value, per100 = e==="100 g" || e==="100 ml";
+    leggTilMat(lagMat(n, {e, k:Math.round(k), p}, per100 ? 100 : 1,
+      e==="100 g" ? "g" : e==="100 ml" ? "ml" : e==="ss" ? "ss" : "e"), n); tegn();
   },
   lagreEgenMat: () => {
     const n = $("e_navn").value.trim(), k = lesFelt("e_k"), p = lesFelt("e_p");
@@ -1679,7 +1855,7 @@ const HANDLING = {
     const ny = {n, e, k:Math.round(k), p};
     S.egneMat.push(ny);
     lagre();
-    valgtMat = ny; egenModus = false; tegn();
+    velg(ny); egenModus = false; tegn();
     varsle("Lagret. Skriv inn mengden.");
   },
   slettEgenMat: e => {
@@ -1690,6 +1866,7 @@ const HANDLING = {
   fjernMat: e => {
     const d = idag(), i = +e.dataset.i;
     S.maltider[d] = (S.maltider[d]||[]).filter((_,j)=>j!==i);
+    sistRort = null;
     lagre(); tegn();
   },
 
@@ -1840,6 +2017,18 @@ function sykkel(felt, v){
   lagre(); tegn();
 }
 
+function dagensRad(i){
+  const m = (S.maltider[idag()]||[])[+i];
+  return m ? medEnhet(m) : null;
+}
+/* Lager en ny rad i stedet for å endre den gamle, så måltidsmalene ikke påvirkes */
+function settRad(i, m, a, u){
+  const ny = Object.assign({}, m, lagMat(m.v, m.b, a, u));
+  S.maltider[idag()][+i] = ny;
+  lagre();
+  return ny;
+}
+
 function leggTilMat(m, favNavn){
   const d = idag();
   m.t = valgtMaltid || standardMaltid();
@@ -1859,6 +2048,13 @@ document.addEventListener("click", ev => {
 
 document.addEventListener("input", ev => {
   if(ev.target.dataset.sok){ sokTekst = ev.target.value; tegn(); }
+  const f = HANDLING[ev.target.dataset.live];
+  if(f) f(ev.target);
+});
+
+document.addEventListener("change", ev => {
+  const f = HANDLING[ev.target.dataset.endre];
+  if(f) f(ev.target);
 });
 
 document.addEventListener("keydown", ev => {
@@ -1867,6 +2063,7 @@ document.addEventListener("keydown", ev => {
   if(!a) return;
   ev.preventDefault();
   ev.target.blur();
+  if(a === "radFerdig") return;      // blur har alt gjort jobben
   if(a.indexOf("dopOkt_") === 0){
     const knapp = document.querySelector('[data-act="dopOkt"][data-id="'+a.slice(7)+'"]');
     if(knapp) HANDLING.dopOkt(knapp);
